@@ -1,111 +1,79 @@
-import 'package:audioplayers/audioplayers.dart';
-import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 enum Sfx {
-  coin('audio/coin.wav'),
-  jump('audio/jump.wav'),
-  slide('audio/slide.wav'),
-  lane('audio/lane.wav'),
-  powerup('audio/powerup.wav'),
-  shieldBreak('audio/shield_break.wav'),
-  crash('audio/crash.wav'),
-  tap('audio/tap.wav'),
-  unlock('audio/unlock.wav');
+  coin('coin.wav'),
+  jump('jump.wav'),
+  slide('slide.wav'),
+  lane('lane.wav'),
+  powerup('powerup.wav'),
+  shieldBreak('shield_break.wav'),
+  crash('crash.wav'),
+  tap('tap.wav'),
+  unlock('unlock.wav');
 
-  const Sfx(this.assetPath);
-  final String assetPath;
+  const Sfx(this.fileName);
+  final String fileName;
 }
 
-/// Manages looping music and pooled low-latency SFX with independent volumes.
+/// Manages looping background music and zero-latency SFX via Android's native
+/// SoundPool + MediaPlayer bridge.
 class AudioService {
   AudioService();
 
-  AudioPlayer? _musicPlayer;
-  final List<AudioPlayer> _sfxPool = [];
-  int _sfxCursor = 0;
-  double _musicVolume = 0.45;
-  double _sfxVolume = 0.85;
-  bool _initialized = false;
-  bool _musicPlaying = false;
+  static const _channel = MethodChannel('escape_the_city/audio');
 
   Future<void> init({
     required double musicVolume,
     required double sfxVolume,
   }) async {
-    _musicVolume = musicVolume;
-    _sfxVolume = sfxVolume;
-    if (_initialized) return;
-
     try {
-      _musicPlayer = AudioPlayer()..setReleaseMode(ReleaseMode.loop);
-      for (var i = 0; i < 4; i++) {
-        _sfxPool.add(AudioPlayer()..setPlayerMode(PlayerMode.lowLatency));
-      }
-      _initialized = true;
-    } catch (e) {
-      debugPrint('Audio init skipped: $e');
-    }
+      await _channel.invokeMethod<void>('init', {
+        'musicVolume': musicVolume.clamp(0.0, 1.0),
+        'sfxVolume': sfxVolume.clamp(0.0, 1.0),
+      });
+    } catch (_) {}
   }
 
   Future<void> setMusicVolume(double volume) async {
-    _musicVolume = volume.clamp(0.0, 1.0);
     try {
-      await _musicPlayer?.setVolume(_musicVolume);
-      if (_musicVolume <= 0.001 && _musicPlaying) {
-        await pauseMusic();
-      }
+      await _channel.invokeMethod<void>('setMusicVolume', {
+        'volume': volume.clamp(0.0, 1.0),
+      });
     } catch (_) {}
   }
 
   Future<void> setSfxVolume(double volume) async {
-    _sfxVolume = volume.clamp(0.0, 1.0);
+    try {
+      await _channel.invokeMethod<void>('setSfxVolume', {
+        'volume': volume.clamp(0.0, 1.0),
+      });
+    } catch (_) {}
   }
 
   Future<void> startMusic() async {
-    if (!_initialized || _musicVolume <= 0.001) return;
     try {
-      final player = _musicPlayer;
-      if (player == null) return;
-      await player.setVolume(_musicVolume);
-      if (_musicPlaying) {
-        await player.resume();
-      } else {
-        await player.play(AssetSource('audio/bg_music.wav'));
-        _musicPlaying = true;
-      }
+      await _channel.invokeMethod<void>('startMusic');
     } catch (_) {}
   }
 
   Future<void> pauseMusic() async {
     try {
-      await _musicPlayer?.pause();
+      await _channel.invokeMethod<void>('pauseMusic');
     } catch (_) {}
   }
 
   Future<void> playSfx(Sfx sfx) async {
-    if (!_initialized || _sfxVolume <= 0.001 || _sfxPool.isEmpty) return;
     try {
-      final player = _sfxPool[_sfxCursor % _sfxPool.length];
-      _sfxCursor++;
-      await player.stop();
-      await player.setVolume(_sfxVolume);
-      await player.play(AssetSource(sfx.assetPath));
+      await _channel.invokeMethod<void>('playSfx', {'file': sfx.fileName});
     } catch (_) {}
   }
 
   Future<void> dispose() async {
-    try {
-      await _musicPlayer?.dispose();
-      for (final p in _sfxPool) {
-        await p.dispose();
-      }
-    } catch (_) {}
-    _sfxPool.clear();
-    _initialized = false;
+    await pauseMusic();
   }
 }
 
-/// Silent AudioService for tests.
+/// Silent AudioService for unit and widget tests.
 class NoopAudioService extends AudioService {
   @override
   Future<void> init({required double musicVolume, required double sfxVolume}) async {}
